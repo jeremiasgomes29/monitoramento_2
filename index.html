@@ -1,0 +1,1072 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Painel de Monitoramento da Rede</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+  <style>
+    :root {
+      --bg:       #080c10;
+      --panel:    #0d1117;
+      --border:   #1a2332;
+      --accent:   #00d4ff;
+      --green:    #00ff88;
+      --yellow:   #ffcc00;
+      --red:      #ff3355;
+      --text:     #c9d1d9;
+      --muted:    #4a5568;
+      --mono:     'Share Tech Mono', monospace;
+      --sans:     'Rajdhani', sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* ── grid bg ── */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(0,212,255,.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0,212,255,.03) 1px, transparent 1px);
+      background-size: 40px 40px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* ── scanline overlay ── */
+    body::after {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background: repeating-linear-gradient(
+        0deg,
+        transparent,
+        transparent 2px,
+        rgba(0,0,0,.18) 2px,
+        rgba(0,0,0,.18) 4px
+      );
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    #app { position: relative; z-index: 1; max-width: 1400px; margin: 0 auto; padding: 24px 20px; }
+
+    /* ── Header ── */
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 28px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .header-left { display: flex; align-items: center; gap: 16px; }
+
+    .logo {
+      width: 44px; height: 44px;
+      background: linear-gradient(135deg, var(--accent), #0070a8);
+      border-radius: 10px;
+      display: grid; place-items: center;
+      font-size: 22px;
+      box-shadow: 0 0 20px rgba(0,212,255,.4);
+    }
+
+    h1 {
+      font-family: var(--sans);
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      color: #fff;
+    }
+    h1 span { color: var(--accent); }
+
+    .header-right { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+
+    .live-badge {
+      display: flex; align-items: center; gap: 7px;
+      background: rgba(0,255,136,.08);
+      border: 1px solid rgba(0,255,136,.25);
+      padding: 5px 14px;
+      border-radius: 20px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--green);
+      letter-spacing: 1px;
+    }
+    .live-dot {
+      width: 7px; height: 7px;
+      background: var(--green);
+      border-radius: 50%;
+      animation: pulse-green 1.2s ease-in-out infinite;
+      box-shadow: 0 0 6px var(--green);
+    }
+    @keyframes pulse-green {
+      0%,100% { opacity: 1; transform: scale(1); }
+      50%      { opacity: .4; transform: scale(.7); }
+    }
+
+    .clock {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .btn {
+      display: flex; align-items: center; gap: 8px;
+      padding: 8px 18px;
+      border-radius: 8px;
+      border: none; cursor: pointer;
+      font-family: var(--sans);
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: .5px;
+      transition: all .2s;
+    }
+    .btn-pdf {
+      background: linear-gradient(135deg, #cc2200, #ff3355);
+      color: #fff;
+      box-shadow: 0 0 14px rgba(255,51,85,.3);
+    }
+    .btn-pdf:hover { transform: translateY(-1px); box-shadow: 0 0 24px rgba(255,51,85,.5); }
+
+    .btn-refresh {
+      background: rgba(0,212,255,.1);
+      border: 1px solid rgba(0,212,255,.3);
+      color: var(--accent);
+    }
+    .btn-refresh:hover { background: rgba(0,212,255,.2); }
+
+    /* ── Alert banner ── */
+    #alert-banner {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 18px;
+      border-radius: 10px;
+      margin-bottom: 20px;
+      font-weight: 600;
+      font-size: 14px;
+      animation: slideDown .3s ease;
+    }
+    @keyframes slideDown { from { transform: translateY(-10px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+    .alert-warn  { background: rgba(255,204,0,.1);  border: 1px solid rgba(255,204,0,.4);  color: var(--yellow); }
+    .alert-crit  { background: rgba(255,51,85,.1);  border: 1px solid rgba(255,51,85,.4);  color: var(--red); }
+
+    /* ── KPI Cards ── */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+
+    .kpi-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 20px;
+      position: relative;
+      overflow: hidden;
+      transition: border-color .3s, box-shadow .3s;
+    }
+    .kpi-card::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 2px;
+      background: var(--card-color, var(--accent));
+      opacity: .7;
+    }
+    .kpi-card:hover {
+      border-color: var(--card-color, var(--accent));
+      box-shadow: 0 0 20px rgba(0,212,255,.08);
+    }
+
+    .kpi-label {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .kpi-icon {
+      position: absolute;
+      top: 16px; right: 16px;
+      font-size: 20px;
+      opacity: .4;
+    }
+    .kpi-value {
+      font-family: var(--mono);
+      font-size: 30px;
+      font-weight: 700;
+      color: #fff;
+      line-height: 1;
+      margin-bottom: 4px;
+    }
+    .kpi-unit {
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .kpi-sub {
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* status card specific */
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 14px;
+      border-radius: 20px;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: .5px;
+      margin-top: 4px;
+    }
+    .status-online  { background: rgba(0,255,136,.12); color: var(--green); border: 1px solid rgba(0,255,136,.3); }
+    .status-warning { background: rgba(255,204,0,.12); color: var(--yellow); border: 1px solid rgba(255,204,0,.3); }
+    .status-offline { background: rgba(255,51,85,.12);  color: var(--red);    border: 1px solid rgba(255,51,85,.3); }
+    .status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse-green 1.2s ease-in-out infinite; }
+
+    /* ── Charts row ── */
+    .charts-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    @media (max-width: 768px) { .charts-row { grid-template-columns: 1fr; } }
+
+    .chart-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .chart-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
+    }
+    .chart-title {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      color: var(--text);
+    }
+    .chart-legend {
+      display: flex; gap: 14px;
+    }
+    .legend-item {
+      display: flex; align-items: center; gap: 5px;
+      font-family: var(--mono); font-size: 11px; color: var(--muted);
+    }
+    .legend-dot { width: 8px; height: 8px; border-radius: 2px; }
+
+    canvas { width: 100% !important; }
+
+    /* ── Gauge row ── */
+    .gauge-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+
+    .gauge-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      text-align: center;
+    }
+    .gauge-label {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+    .gauge-wrap { position: relative; width: 100px; height: 60px; margin: 0 auto; }
+    .gauge-svg { overflow: visible; }
+    .gauge-track { fill: none; stroke: var(--border); stroke-width: 8; stroke-linecap: round; }
+    .gauge-fill  { fill: none; stroke-width: 8; stroke-linecap: round; transition: stroke-dashoffset .6s ease; }
+    .gauge-num {
+      font-family: var(--mono);
+      font-size: 18px;
+      font-weight: 700;
+      color: #fff;
+      margin-top: 6px;
+    }
+    .gauge-unit { font-family: var(--mono); font-size: 10px; color: var(--muted); }
+
+    /* ── History Table ── */
+    .table-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      margin-bottom: 24px;
+    }
+    .table-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+    }
+    .table-title {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+    .table-count {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      background: var(--bg);
+      padding: 3px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+
+    .table-scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    thead th {
+      padding: 10px 16px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      color: var(--muted);
+      text-align: left;
+      background: rgba(255,255,255,.02);
+      border-bottom: 1px solid var(--border);
+    }
+    tbody tr {
+      border-bottom: 1px solid var(--border);
+      transition: background .15s;
+    }
+    tbody tr:last-child { border-bottom: none; }
+    tbody tr:hover { background: rgba(0,212,255,.03); }
+    tbody td {
+      padding: 11px 16px;
+      font-family: var(--mono);
+      font-size: 13px;
+      color: var(--text);
+      white-space: nowrap;
+    }
+    .td-ok     { color: var(--green); }
+    .td-warn   { color: var(--yellow); }
+    .td-crit   { color: var(--red); }
+
+    /* ── Footer ── */
+    footer {
+      text-align: center;
+      padding: 18px 0 8px;
+      font-size: 12px;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+      font-family: var(--mono);
+    }
+
+    /* ── Spinner ── */
+    .spinning { animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Threshold line label (chart) ── */
+    .update-bar {
+      height: 2px;
+      background: linear-gradient(90deg, var(--accent), transparent);
+      border-radius: 1px;
+      transition: width 1s linear;
+      margin-bottom: 24px;
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+
+  <!-- HEADER -->
+  <header>
+    <div class="header-left">
+      <div class="logo">📡</div>
+      <div>
+        <h1>Painel de <span>Monitoramento</span></h1>
+        <div class="clock" id="clock-display">--:--:--</div>
+      </div>
+    </div>
+    <div class="header-right">
+      <div class="live-badge"><span class="live-dot"></span>AO VIVO</div>
+      <button class="btn btn-refresh" id="btn-refresh" onclick="forcePoll()">
+        <span id="refresh-icon">↻</span> Atualizar
+      </button>
+      <button class="btn btn-pdf" onclick="exportPDF()">
+        📄 Baixar Relatório PDF
+      </button>
+    </div>
+  </header>
+
+  <!-- Alert Banner -->
+  <div id="alert-banner"></div>
+
+  <!-- Progress bar (next update) -->
+  <div class="update-bar" id="update-bar" style="width:100%"></div>
+
+  <!-- KPI CARDS -->
+  <div class="kpi-grid">
+
+    <div class="kpi-card" style="--card-color: var(--green)">
+      <div class="kpi-label">Status da Rede</div>
+      <div class="kpi-icon">🌐</div>
+      <div id="status-pill" class="status-pill status-online">
+        <span class="status-dot"></span> Online
+      </div>
+      <div class="kpi-sub" id="uptime-label">Uptime: calculando…</div>
+    </div>
+
+    <div class="kpi-card" style="--card-color: var(--accent)">
+      <div class="kpi-label">Latência</div>
+      <div class="kpi-icon">⏱</div>
+      <div class="kpi-value"><span id="latency-val">—</span></div>
+      <div class="kpi-unit">ms</div>
+      <div class="kpi-sub" id="latency-trend">—</div>
+    </div>
+
+    <div class="kpi-card" style="--card-color: var(--yellow)">
+      <div class="kpi-label">Perda de Pacotes</div>
+      <div class="kpi-icon">📦</div>
+      <div class="kpi-value"><span id="loss-val">—</span></div>
+      <div class="kpi-unit">%</div>
+      <div class="kpi-sub" id="loss-trend">—</div>
+    </div>
+
+    <div class="kpi-card" style="--card-color: #00ccff)">
+      <div class="kpi-label">Download</div>
+      <div class="kpi-icon">⬇️</div>
+      <div class="kpi-value"><span id="dl-val">—</span></div>
+      <div class="kpi-unit">Mbps</div>
+      <div class="kpi-sub" id="dl-peak">Pico: —</div>
+    </div>
+
+    <div class="kpi-card" style="--card-color: #ff8c00">
+      <div class="kpi-label">Upload</div>
+      <div class="kpi-icon">⬆️</div>
+      <div class="kpi-value"><span id="ul-val">—</span></div>
+      <div class="kpi-unit">Mbps</div>
+      <div class="kpi-sub" id="ul-peak">Pico: —</div>
+    </div>
+
+    <div class="kpi-card" style="--card-color: #a855f7">
+      <div class="kpi-label">Jitter</div>
+      <div class="kpi-icon">〰️</div>
+      <div class="kpi-value"><span id="jitter-val">—</span></div>
+      <div class="kpi-unit">ms</div>
+      <div class="kpi-sub">Variação de latência</div>
+    </div>
+
+  </div>
+
+  <!-- CHARTS ROW -->
+  <div class="charts-row">
+
+    <div class="chart-card">
+      <div class="chart-header">
+        <div class="chart-title">Latência &amp; Perda</div>
+        <div class="chart-legend">
+          <div class="legend-item"><div class="legend-dot" style="background:var(--accent)"></div>Latência</div>
+          <div class="legend-item"><div class="legend-dot" style="background:var(--red)"></div>Perda %</div>
+        </div>
+      </div>
+      <canvas id="chart-latency" height="180"></canvas>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-header">
+        <div class="chart-title">Banda (Download / Upload)</div>
+        <div class="chart-legend">
+          <div class="legend-item"><div class="legend-dot" style="background:var(--green)"></div>Download</div>
+          <div class="legend-item"><div class="legend-dot" style="background:#ff8c00"></div>Upload</div>
+        </div>
+      </div>
+      <canvas id="chart-band" height="180"></canvas>
+    </div>
+
+  </div>
+
+  <!-- GAUGES -->
+  <div class="gauge-row">
+    <div class="gauge-card">
+      <div class="gauge-label">Latência</div>
+      <div class="gauge-wrap">
+        <svg class="gauge-svg" viewBox="0 0 100 55" width="100" height="55">
+          <path class="gauge-track" d="M10,50 A40,40 0 0,1 90,50"/>
+          <path class="gauge-fill" id="g-latency" stroke="var(--accent)"
+                d="M10,50 A40,40 0 0,1 90,50"
+                stroke-dasharray="125.6" stroke-dashoffset="125.6"/>
+        </svg>
+      </div>
+      <div class="gauge-num" id="gn-latency">—</div>
+      <div class="gauge-unit">ms / 300 ms max</div>
+    </div>
+    <div class="gauge-card">
+      <div class="gauge-label">Perda</div>
+      <div class="gauge-wrap">
+        <svg class="gauge-svg" viewBox="0 0 100 55" width="100" height="55">
+          <path class="gauge-track" d="M10,50 A40,40 0 0,1 90,50"/>
+          <path class="gauge-fill" id="g-loss" stroke="var(--red)"
+                d="M10,50 A40,40 0 0,1 90,50"
+                stroke-dasharray="125.6" stroke-dashoffset="125.6"/>
+        </svg>
+      </div>
+      <div class="gauge-num" id="gn-loss">—</div>
+      <div class="gauge-unit">% / 100% max</div>
+    </div>
+    <div class="gauge-card">
+      <div class="gauge-label">Download</div>
+      <div class="gauge-wrap">
+        <svg class="gauge-svg" viewBox="0 0 100 55" width="100" height="55">
+          <path class="gauge-track" d="M10,50 A40,40 0 0,1 90,50"/>
+          <path class="gauge-fill" id="g-dl" stroke="var(--green)"
+                d="M10,50 A40,40 0 0,1 90,50"
+                stroke-dasharray="125.6" stroke-dashoffset="125.6"/>
+        </svg>
+      </div>
+      <div class="gauge-num" id="gn-dl">—</div>
+      <div class="gauge-unit">Mbps / 1000 max</div>
+    </div>
+    <div class="gauge-card">
+      <div class="gauge-label">Upload</div>
+      <div class="gauge-wrap">
+        <svg class="gauge-svg" viewBox="0 0 100 55" width="100" height="55">
+          <path class="gauge-track" d="M10,50 A40,40 0 0,1 90,50"/>
+          <path class="gauge-fill" id="g-ul" stroke="#ff8c00"
+                d="M10,50 A40,40 0 0,1 90,50"
+                stroke-dasharray="125.6" stroke-dashoffset="125.6"/>
+        </svg>
+      </div>
+      <div class="gauge-num" id="gn-ul">—</div>
+      <div class="gauge-unit">Mbps / 500 max</div>
+    </div>
+    <div class="gauge-card">
+      <div class="gauge-label">Jitter</div>
+      <div class="gauge-wrap">
+        <svg class="gauge-svg" viewBox="0 0 100 55" width="100" height="55">
+          <path class="gauge-track" d="M10,50 A40,40 0 0,1 90,50"/>
+          <path class="gauge-fill" id="g-jitter" stroke="#a855f7"
+                d="M10,50 A40,40 0 0,1 90,50"
+                stroke-dasharray="125.6" stroke-dashoffset="125.6"/>
+        </svg>
+      </div>
+      <div class="gauge-num" id="gn-jitter">—</div>
+      <div class="gauge-unit">ms / 50 ms max</div>
+    </div>
+  </div>
+
+  <!-- HISTORY TABLE -->
+  <div class="table-card">
+    <div class="table-header">
+      <div class="chart-title">Histórico de Leituras</div>
+      <div class="table-count" id="hist-count">0 registros</div>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Data / Hora</th>
+            <th>Status</th>
+            <th>Latência (ms)</th>
+            <th>Perda (%)</th>
+            <th>Jitter (ms)</th>
+            <th>Download (Mbps)</th>
+            <th>Upload (Mbps)</th>
+          </tr>
+        </thead>
+        <tbody id="history-body">
+          <tr><td colspan="7" style="text-align:center;color:var(--muted);padding:20px">Aguardando dados…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <footer>
+    ⚡ Painel de Monitoramento de Redes &nbsp;|&nbsp;
+    Atualização automática a cada <span id="interval-label">10</span>s &nbsp;|&nbsp;
+    <span id="footer-updated">—</span>
+  </footer>
+
+</div>
+
+<script>
+/* ================================================================
+   CONFIG
+================================================================ */
+const INTERVAL_SEC  = 10;      // polling interval
+const MAX_POINTS    = 30;      // chart data points
+const MAX_HISTORY   = 50;      // table rows
+const THRESHOLDS = {
+  latency: { warn: 80, crit: 150 },
+  loss:    { warn: 2,  crit: 5  },
+  jitter:  { warn: 15, crit: 30 },
+};
+
+/* ================================================================
+   STATE
+================================================================ */
+let history = [];
+let peakDl  = 0, peakUl = 0;
+let uptimeStart = Date.now();
+let barTimer;
+
+const labels   = [];
+const latData  = [], lossData = [], dlData = [], ulData = [];
+
+/* ================================================================
+   CLOCK
+================================================================ */
+function tickClock() {
+  const now = new Date();
+  document.getElementById('clock-display').textContent = now.toLocaleTimeString('pt-BR');
+}
+setInterval(tickClock, 1000);
+tickClock();
+
+/* ================================================================
+   CHARTS
+================================================================ */
+const chartDefaults = {
+  responsive: true,
+  maintainAspectRatio: false,
+  animation: { duration: 400 },
+  plugins: { legend: { display: false }, tooltip: {
+    backgroundColor: '#0d1117',
+    borderColor: '#1a2332',
+    borderWidth: 1,
+    titleColor: '#c9d1d9',
+    bodyColor: '#c9d1d9',
+    titleFont: { family: "'Share Tech Mono'" },
+    bodyFont:  { family: "'Share Tech Mono'" },
+  }},
+  scales: {
+    x: {
+      grid:  { color: '#1a2332' },
+      ticks: { color: '#4a5568', font: { family: "'Share Tech Mono'", size: 10 }, maxTicksLimit: 8 },
+    },
+    y: {
+      grid:  { color: '#1a2332' },
+      ticks: { color: '#4a5568', font: { family: "'Share Tech Mono'", size: 10 } },
+    }
+  }
+};
+
+function makeGrad(ctx, color) {
+  const g = ctx.createLinearGradient(0, 0, 0, 160);
+  g.addColorStop(0, color.replace(')', ', .4)').replace('rgb', 'rgba').replace('#', 'rgba(').split('rgba(#')[1] ? color + '66' : color + '66');
+  g.addColorStop(1, 'transparent');
+  return g;
+}
+
+// Chart Latency
+const ctxLat = document.getElementById('chart-latency').getContext('2d');
+const chartLat = new Chart(ctxLat, {
+  type: 'line',
+  data: {
+    labels,
+    datasets: [
+      {
+        label: 'Latência (ms)',
+        data: latData,
+        borderColor: '#00d4ff',
+        backgroundColor: 'rgba(0,212,255,.08)',
+        fill: true,
+        tension: .4,
+        pointRadius: 2,
+        pointHoverRadius: 5,
+        borderWidth: 2,
+        yAxisID: 'y',
+      },
+      {
+        label: 'Perda (%)',
+        data: lossData,
+        borderColor: '#ff3355',
+        backgroundColor: 'rgba(255,51,85,.08)',
+        fill: true,
+        tension: .4,
+        pointRadius: 2,
+        pointHoverRadius: 5,
+        borderWidth: 2,
+        yAxisID: 'y1',
+      }
+    ]
+  },
+  options: {
+    ...chartDefaults,
+    scales: {
+      x: chartDefaults.scales.x,
+      y:  { ...chartDefaults.scales.y, position: 'left',  title: { display: true, text: 'ms',  color: '#4a5568', font: { size: 10, family: "'Share Tech Mono'" } } },
+      y1: { ...chartDefaults.scales.y, position: 'right', title: { display: true, text: '% loss', color: '#4a5568', font: { size: 10, family: "'Share Tech Mono'" } }, grid: { drawOnChartArea: false } },
+    }
+  }
+});
+
+// Chart Band
+const ctxBand = document.getElementById('chart-band').getContext('2d');
+const chartBand = new Chart(ctxBand, {
+  type: 'line',
+  data: {
+    labels,
+    datasets: [
+      {
+        label: 'Download (Mbps)',
+        data: dlData,
+        borderColor: '#00ff88',
+        backgroundColor: 'rgba(0,255,136,.07)',
+        fill: true,
+        tension: .4,
+        pointRadius: 2,
+        borderWidth: 2,
+      },
+      {
+        label: 'Upload (Mbps)',
+        data: ulData,
+        borderColor: '#ff8c00',
+        backgroundColor: 'rgba(255,140,0,.07)',
+        fill: true,
+        tension: .4,
+        pointRadius: 2,
+        borderWidth: 2,
+      }
+    ]
+  },
+  options: { ...chartDefaults }
+});
+
+/* ================================================================
+   SIMULATE NETWORK DATA
+   Replace this function with real fetch() calls to your backend.
+================================================================ */
+function fetchNetworkData() {
+  // Simulate realistic network metrics
+  const base_latency = 18 + Math.random() * 12;
+  // occasional spikes
+  const spike = Math.random() < .08 ? Math.random() * 180 : 0;
+  const latency = +(base_latency + spike).toFixed(1);
+
+  const loss    = +(Math.max(0, (Math.random() < .06 ? Math.random() * 8 : 0)).toFixed(2));
+  const jitter  = +(Math.random() * 6 + 1).toFixed(1);
+  const dl      = +(Math.random() * 200 + 700).toFixed(1);
+  const ul      = +(Math.random() * 80  + 120).toFixed(1);
+
+  return { latency, loss, jitter, dl, ul };
+}
+
+/* ================================================================
+   GAUGE
+================================================================ */
+function setGauge(id, value, max) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const pct    = Math.min(value / max, 1);
+  const total  = 125.6;
+  el.style.strokeDashoffset = total - pct * total;
+}
+
+/* ================================================================
+   STATUS
+================================================================ */
+function getStatus(latency, loss, jitter) {
+  if (latency >= THRESHOLDS.latency.crit || loss >= THRESHOLDS.loss.crit || jitter >= THRESHOLDS.jitter.crit)
+    return 'offline';
+  if (latency >= THRESHOLDS.latency.warn || loss >= THRESHOLDS.loss.warn || jitter >= THRESHOLDS.jitter.warn)
+    return 'warning';
+  return 'online';
+}
+
+function showAlert(status, latency, loss, jitter) {
+  const el = document.getElementById('alert-banner');
+  if (status === 'online') { el.style.display = 'none'; return; }
+  const issues = [];
+  if (latency >= THRESHOLDS.latency.warn) issues.push(`Latência alta: ${latency} ms`);
+  if (loss    >= THRESHOLDS.loss.warn)    issues.push(`Perda de pacotes: ${loss}%`);
+  if (jitter  >= THRESHOLDS.jitter.warn)  issues.push(`Jitter elevado: ${jitter} ms`);
+  el.className = `alert-banner ${status === 'offline' ? 'alert-crit' : 'alert-warn'}`;
+  el.innerHTML = `<span>${status === 'offline' ? '🔴' : '⚠️'}</span> <strong>Alerta de rede:</strong> ${issues.join(' &nbsp;|&nbsp; ')}`;
+  el.style.display = 'flex';
+}
+
+/* ================================================================
+   UPTIME
+================================================================ */
+function formatUptime(ms) {
+  const s = Math.floor(ms / 1000);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return `${h}h ${m}m ${sec}s`;
+}
+
+/* ================================================================
+   TREND ARROW
+================================================================ */
+function trend(arr) {
+  if (arr.length < 2) return '';
+  const diff = arr[arr.length - 1] - arr[arr.length - 2];
+  if (Math.abs(diff) < 0.5) return '→ estável';
+  return diff > 0 ? `↑ +${diff.toFixed(1)}` : `↓ ${diff.toFixed(1)}`;
+}
+
+/* ================================================================
+   TABLE ROW
+================================================================ */
+function statusClass(val, warn, crit) {
+  if (val >= crit) return 'td-crit';
+  if (val >= warn) return 'td-warn';
+  return 'td-ok';
+}
+
+function addRow(ts, status, lat, loss, jitter, dl, ul) {
+  const statusText = status === 'online' ? 'Online' : status === 'warning' ? 'Atenção' : 'Offline';
+  const statusCls  = status === 'online' ? 'td-ok'  : status === 'warning' ? 'td-warn' : 'td-crit';
+  return `<tr>
+    <td>${ts}</td>
+    <td class="${statusCls}">${statusText}</td>
+    <td class="${statusClass(lat,  THRESHOLDS.latency.warn, THRESHOLDS.latency.crit)}">${lat}</td>
+    <td class="${statusClass(loss, THRESHOLDS.loss.warn,    THRESHOLDS.loss.crit)}">${loss}</td>
+    <td class="${statusClass(jitter, THRESHOLDS.jitter.warn, THRESHOLDS.jitter.crit)}">${jitter}</td>
+    <td>${dl}</td>
+    <td>${ul}</td>
+  </tr>`;
+}
+
+/* ================================================================
+   PROGRESS BAR
+================================================================ */
+let barPct = 100;
+function startBar() {
+  clearInterval(barTimer);
+  barPct = 100;
+  document.getElementById('update-bar').style.width = '100%';
+  barTimer = setInterval(() => {
+    barPct = Math.max(0, barPct - (100 / (INTERVAL_SEC * 10)));
+    document.getElementById('update-bar').style.width = barPct + '%';
+  }, 100);
+}
+
+/* ================================================================
+   MAIN POLL
+================================================================ */
+function poll() {
+  const d = fetchNetworkData();
+  const now = new Date();
+  const ts  = now.toLocaleString('pt-BR');
+  const status = getStatus(d.latency, d.loss, d.jitter);
+
+  // KPIs
+  document.getElementById('latency-val').textContent = d.latency;
+  document.getElementById('loss-val').textContent    = d.loss;
+  document.getElementById('dl-val').textContent      = d.dl;
+  document.getElementById('ul-val').textContent      = d.ul;
+  document.getElementById('jitter-val').textContent  = d.jitter;
+
+  // Peaks
+  if (d.dl > peakDl) { peakDl = d.dl; document.getElementById('dl-peak').textContent = `Pico: ${peakDl} Mbps`; }
+  if (d.ul > peakUl) { peakUl = d.ul; document.getElementById('ul-peak').textContent = `Pico: ${peakUl} Mbps`; }
+
+  // Status pill
+  const pill = document.getElementById('status-pill');
+  pill.className = `status-pill status-${status}`;
+  pill.innerHTML = `<span class="status-dot"></span> ${status === 'online' ? 'Online' : status === 'warning' ? 'Atenção' : 'Offline'}`;
+
+  // Uptime (reset on offline)
+  if (status === 'offline') uptimeStart = Date.now();
+  document.getElementById('uptime-label').textContent = `Uptime: ${formatUptime(Date.now() - uptimeStart)}`;
+
+  // Trends
+  latData.push(d.latency);
+  document.getElementById('latency-trend').textContent = trend(latData);
+  lossData.push(d.loss);
+  document.getElementById('loss-trend').textContent = trend(lossData);
+  dlData.push(d.dl);
+  ulData.push(d.ul);
+
+  // Chart labels
+  const timeLabel = now.toLocaleTimeString('pt-BR');
+  labels.push(timeLabel);
+  if (labels.length   > MAX_POINTS) { labels.shift(); latData.shift(); lossData.shift(); dlData.shift(); ulData.shift(); }
+
+  chartLat.update();
+  chartBand.update();
+
+  // Gauges
+  setGauge('g-latency', d.latency, 300);
+  setGauge('g-loss',    d.loss,    100);
+  setGauge('g-dl',      d.dl,     1000);
+  setGauge('g-ul',      d.ul,      500);
+  setGauge('g-jitter',  d.jitter,   50);
+
+  document.getElementById('gn-latency').textContent = d.latency;
+  document.getElementById('gn-loss').textContent    = d.loss;
+  document.getElementById('gn-dl').textContent      = d.dl;
+  document.getElementById('gn-ul').textContent      = d.ul;
+  document.getElementById('gn-jitter').textContent  = d.jitter;
+
+  // Alert
+  showAlert(status, d.latency, d.loss, d.jitter);
+
+  // History
+  history.unshift({ ts, status, lat: d.latency, loss: d.loss, jitter: d.jitter, dl: d.dl, ul: d.ul });
+  if (history.length > MAX_HISTORY) history.pop();
+
+  const tbody = document.getElementById('history-body');
+  tbody.innerHTML = history.map(h => addRow(h.ts, h.status, h.lat, h.loss, h.jitter, h.dl, h.ul)).join('');
+  document.getElementById('hist-count').textContent = `${history.length} registros`;
+  document.getElementById('footer-updated').textContent = `Última atualização: ${ts}`;
+
+  // bar
+  startBar();
+}
+
+function forcePoll() {
+  const icon = document.getElementById('refresh-icon');
+  icon.classList.add('spinning');
+  setTimeout(() => icon.classList.remove('spinning'), 600);
+  poll();
+}
+
+/* ================================================================
+   PDF EXPORT
+================================================================ */
+function exportPDF() {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+
+  const now = new Date().toLocaleString('pt-BR');
+  const last = history[0] || {};
+
+  // Background
+  doc.setFillColor(8, 12, 16);
+  doc.rect(0, 0, 297, 210, 'F');
+
+  // Title bar
+  doc.setFillColor(0, 212, 255);
+  doc.rect(0, 0, 297, 16, 'F');
+  doc.setTextColor(8, 12, 16);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.text('PAINEL DE MONITORAMENTO DA REDE', 14, 11);
+  doc.setFontSize(9);
+  doc.text(`Gerado em: ${now}`, 200, 11);
+
+  // Section: Status Atual
+  doc.setTextColor(0, 212, 255);
+  doc.setFontSize(10);
+  doc.setFont('helvetica', 'bold');
+  doc.text('STATUS ATUAL', 14, 28);
+
+  const statusColor = last.status === 'online' ? [0, 255, 136] : last.status === 'warning' ? [255, 204, 0] : [255, 51, 85];
+  const statusText  = last.status === 'online' ? 'Online' : last.status === 'warning' ? 'Atenção' : 'Offline';
+
+  const cards = [
+    ['Status',    statusText,        ''],
+    ['Latência',  `${last.lat} ms`,  ''],
+    ['Perda',     `${last.loss} %`,  ''],
+    ['Download',  `${last.dl} Mbps`, ''],
+    ['Upload',    `${last.ul} Mbps`, ''],
+    ['Jitter',    `${last.jitter} ms`, ''],
+  ];
+
+  cards.forEach((c, i) => {
+    const x = 14 + i * 47;
+    doc.setFillColor(13, 17, 23);
+    doc.roundedRect(x, 32, 44, 22, 2, 2, 'F');
+    doc.setDrawColor(26, 35, 50);
+    doc.roundedRect(x, 32, 44, 22, 2, 2, 'S');
+
+    doc.setTextColor(74, 85, 104);
+    doc.setFontSize(7);
+    doc.setFont('helvetica', 'normal');
+    doc.text(c[0].toUpperCase(), x + 4, 38);
+
+    doc.setTextColor(i === 0 ? statusColor[0] : 201, i === 0 ? statusColor[1] : 209, i === 0 ? statusColor[2] : 217);
+    doc.setFontSize(13);
+    doc.setFont('helvetica', 'bold');
+    doc.text(c[1], x + 4, 49);
+  });
+
+  // Section: Histórico
+  doc.setTextColor(0, 212, 255);
+  doc.setFontSize(10);
+  doc.setFont('helvetica', 'bold');
+  doc.text('HISTÓRICO DE LEITURAS', 14, 65);
+
+  const cols = ['Data / Hora', 'Status', 'Latência (ms)', 'Perda (%)', 'Jitter (ms)', 'Download (Mbps)', 'Upload (Mbps)'];
+  const colW = [52, 22, 30, 22, 26, 36, 32];
+  let xPos = 14;
+  doc.setFillColor(26, 35, 50);
+  doc.rect(14, 68, 269, 8, 'F');
+  doc.setTextColor(74, 85, 104);
+  doc.setFontSize(7.5);
+  doc.setFont('helvetica', 'bold');
+  cols.forEach((c, i) => { doc.text(c, xPos + 2, 74); xPos += colW[i]; });
+
+  const rows = history.slice(0, 20);
+  rows.forEach((h, ri) => {
+    const y = 78 + ri * 7;
+    if (ri % 2 === 0) { doc.setFillColor(15, 20, 28); doc.rect(14, y, 269, 7, 'F'); }
+    const sc = h.status === 'online' ? [0, 255, 136] : h.status === 'warning' ? [255, 204, 0] : [255, 51, 85];
+    const st = h.status === 'online' ? 'Online' : h.status === 'warning' ? 'Atenção' : 'Offline';
+    const vals = [h.ts, st, `${h.lat}`, `${h.loss}`, `${h.jitter}`, `${h.dl}`, `${h.ul}`];
+    let x2 = 14;
+    vals.forEach((v, vi) => {
+      doc.setTextColor(vi === 1 ? sc[0] : 201, vi === 1 ? sc[1] : 209, vi === 1 ? sc[2] : 217);
+      doc.setFontSize(7);
+      doc.setFont('helvetica', vi === 1 ? 'bold' : 'normal');
+      doc.text(v, x2 + 2, y + 4.5);
+      x2 += colW[vi];
+    });
+  });
+
+  // Footer
+  doc.setFillColor(0, 212, 255);
+  doc.rect(0, 204, 297, 6, 'F');
+  doc.setTextColor(8, 12, 16);
+  doc.setFontSize(7);
+  doc.setFont('helvetica', 'normal');
+  doc.text('Painel de Monitoramento de Redes  |  Relatório automático', 14, 208.5);
+
+  doc.save(`relatorio-rede-${Date.now()}.pdf`);
+}
+
+/* ================================================================
+   INIT
+================================================================ */
+document.getElementById('interval-label').textContent = INTERVAL_SEC;
+poll();
+setInterval(poll, INTERVAL_SEC * 1000);
+</script>
+</body>
+</html>
